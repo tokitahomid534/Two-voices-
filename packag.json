@@ -1,0 +1,13 @@
+{
+  "name": "two-voices",
+  "version": "1.0.0",
+  "description": "Private anonymous stranger-to-stranger video and voice call platform",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },ss
+  "dependencies": {
+    "express": "^4.19.2",
+    "socket.io": "^4.7.5"
+  }
+}
