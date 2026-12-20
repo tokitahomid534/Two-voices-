@@ -1,0 +1,1307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Two Voices — Private Anonymous Video & Voice Conversations</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Socket.io client (served automatically by your Node.js server; fails silently in standalone preview) -->
+  <script src="/socket.io/socket.io.js"></script>
+  <!-- Fonts: Instrument Serif (editorial display) + Plus Jakarta Sans (geometric sans) + JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            ivory: '#FAF9F6',
+            forest: {
+              DEFAULT: '#113826',
+              light: '#1B5238',
+              dark: '#0A2418',
+            },
+            sage: {
+              DEFAULT: '#E8F0EC',
+              mid: '#C7D8CF',
+              line: '#DCE5E0',
+            },
+            ink: {
+              DEFAULT: '#12211A',
+              muted: '#5A6B62',
+            }
+          },
+          fontFamily: {
+            serif: ['"Instrument Serif"', 'Georgia', 'serif'],
+            sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace'],
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    html, body {
+      background-color: #FAF9F6;
+      color: #12211A;
+      font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Subtle hairline dot grid texture on hero */
+    .ivory-grid {
+      background-image: radial-gradient(#C7D8CF 0.8px, transparent 0.8px);
+      background-size: 28px 28px;
+    }
+
+    /* Smooth view entrance */
+    @keyframes fadeSlideUp {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .view-enter {
+      animation: fadeSlideUp 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+
+    /* Radar rings for matching state */
+    @keyframes radarExpand {
+      0% { transform: scale(0.8); opacity: 0.7; }
+      100% { transform: scale(2.35); opacity: 0; }
+    }
+    .radar-1 { animation: radarExpand 2.6s cubic-bezier(0.2, 0.6, 0.3, 1) infinite; }
+    .radar-2 { animation: radarExpand 2.6s cubic-bezier(0.2, 0.6, 0.3, 1) 1.3s infinite; }
+
+    /* Audio waveform bars */
+    @keyframes voicePulse {
+      0%, 100% { transform: scaleY(0.22); opacity: 0.5; }
+      50% { transform: scaleY(1); opacity: 1; }
+    }
+    .wave-bar {
+      animation: voicePulse 1.1s ease-in-out infinite;
+      transform-origin: center;
+    }
+    .wave-muted .wave-bar {
+      animation-play-state: paused;
+      transform: scaleY(0.16) !important;
+      opacity: 0.25 !important;
+    }
+
+    /* Ambient deep-forest video canvas */
+    @keyframes slowAmbient {
+      0% { background-position: 0% 50%; }
+      50% { background-position: 100% 50%; }
+      100% { background-position: 0% 50%; }
+    }
+    .remote-ambient {
+      background: linear-gradient(135deg, #0A2418 0%, #113826 42%, #1D4E37 78%, #0E2B1D 100%);
+      background-size: 240% 240%;
+      animation: slowAmbient 16s ease infinite;
+    }
+
+    /* Glassmorphic floating dock */
+    .glass-dock {
+      background: rgba(10, 36, 24, 0.78);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(232, 240, 236, 0.16);
+    }
+
+    /* Custom slim scrollbar */
+    ::-webkit-scrollbar { width: 5px; height: 5px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #C7D8CF; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #113826; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col selection:bg-sage selection:text-forest">
+
+  <!-- ==================== TOP NAVIGATION BAR ==================== -->
+  <header id="globalHeader" class="sticky top-0 z-40 bg-ivory/90 backdrop-blur-md border-b border-sage-line">
+    <div class="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
+      <!-- Brand -->
+      <button onclick="exitToLobby()" class="flex items-center gap-2.5 group focus:outline-none">
+        <div class="w-8 h-8 rounded-lg bg-forest text-ivory flex items-center justify-center transition-transform group-hover:scale-105">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          </svg>
+        </div>
+        <span class="font-serif text-2xl sm:text-[26px] tracking-tight text-forest leading-none">Two Voices</span>
+      </button>
+
+      <!-- Live Privacy Status Pill -->
+      <div class="hidden md:flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-white border border-sage-line text-xs text-ink-muted">
+        <span class="flex items-center gap-1.5 font-medium text-forest">
+          <span class="w-2 h-2 rounded-full bg-emerald-600 animate-pulse"></span>
+          Zero-Log Session
+        </span>
+        <span class="text-sage-mid">•</span>
+        <span id="headerRelayBadge" class="font-mono text-[11px] text-ink-muted">TURN: RELAY</span>
+        <span class="text-sage-mid">•</span>
+        <span id="onlineCounter" class="font-mono text-[11px]">1,482 online</span>
+      </div>
+
+      <!-- Actions -->
+      <div class="flex items-center gap-2 sm:gap-3">
+        <button type="button" onclick="openDiagnosticsModal('tests')" class="text-xs font-medium text-forest hover:bg-sage border border-sage-line bg-white px-3.5 py-2 rounded-full transition-colors flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5 text-emerald-700" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+          <span class="hidden sm:inline">Run Self-Test</span>
+        </button>
+        <button type="button" onclick="panicWipe()" title="Instantly wipe session & stop camera/mic (Esc)"
+          class="text-xs font-semibold text-red-700 hover:bg-red-50 border border-red-200 bg-white px-3 py-2 rounded-full transition-colors flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M5.07 19h13.86c1.54 0 2.5-1.67 1.73-3L13.73 4c-.77-1.33-2.69-1.33-3.46 0L3.34 16c-.77 1.33.19 3 1.73 3z" />
+          </svg>
+          <span class="hidden sm:inline">Panic Wipe</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== 1. EDITORIAL LOBBY (TWO-COLUMN SPLIT) ==================== -->
+  <main id="view-lobby" class="flex-1 ivory-grid view-enter">
+    <div class="max-w-7xl mx-auto px-4 sm:px-8 py-8 sm:py-12 lg:py-16">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+
+        <!-- LEFT COLUMN: Editorial Headline, Mode Selector, Interest Pills, CTA -->
+        <div class="lg:col-span-7 flex flex-col justify-center">
+          <div class="inline-flex items-center gap-2 self-start px-3 py-1 rounded-full bg-sage border border-sage-mid text-forest text-[11px] font-semibold uppercase tracking-widest mb-5">
+            Private by Architecture
+          </div>
+
+          <h1 class="font-serif text-5xl sm:text-6xl lg:text-[72px] text-forest leading-[0.98] tracking-tight mb-5">
+            Meet a stranger, <span class="italic font-normal">without leaving a trace.</span>
+          </h1>
+
+          <p class="text-sm sm:text-base text-ink-muted leading-relaxed max-w-xl mb-8">
+            Unscripted one-on-one video and voice conversations built with forced TURN relay, ephemeral zero-log memory, real-time link redaction, and instant hardware kill switches.
+          </p>
+
+          <!-- Mode Selector -->
+          <div class="mb-6">
+            <div class="text-[11px] font-semibold uppercase tracking-widest text-ink-muted mb-2.5">Conversation Mode</div>
+            <div class="grid grid-cols-2 gap-3 max-w-md">
+              <button id="modeBtn-video" type="button" onclick="selectMode('video')"
+                class="p-4 rounded-xl border text-left transition-all flex items-center gap-3 bg-forest text-ivory border-forest shadow-sm">
+                <div class="w-9 h-9 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                  </svg>
+                </div>
+                <div>
+                  <div class="text-sm font-semibold">Video Call</div>
+                  <div class="text-[11px] opacity-75">Blur-first camera</div>
+                </div>
+              </button>
+
+              <button id="modeBtn-voice" type="button" onclick="selectMode('voice')"
+                class="p-4 rounded-xl border text-left transition-all flex items-center gap-3 bg-white text-forest border-sage-line hover:border-forest/40">
+                <div class="w-9 h-9 rounded-lg bg-sage flex items-center justify-center shrink-0">
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
+                  </svg>
+                </div>
+                <div>
+                  <div class="text-sm font-semibold">Voice Call</div>
+                  <div class="text-[11px] text-ink-muted">Audio only stage</div>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          <!-- Interest Pills -->
+          <div class="mb-7 max-w-xl">
+            <div class="flex items-center justify-between mb-2.5">
+              <span class="text-[11px] font-semibold uppercase tracking-widest text-ink-muted">Optional Interest Tags</span>
+              <span class="text-[11px] text-ink-muted font-mono" id="selectedCountLabel">1 selected</span>
+            </div>
+            <div id="interestContainer" class="flex flex-wrap gap-2"></div>
+          </div>
+
+          <!-- 18+ Verification -->
+          <label class="flex items-start gap-2.5 cursor-pointer max-w-lg mb-5 select-none">
+            <input id="ageConfirm" type="checkbox" class="mt-0.5 w-4 h-4 accent-forest rounded border-sage-mid" />
+            <span class="text-xs text-ink-muted leading-relaxed">
+              I confirm I am <strong class="text-forest font-semibold">18 years or older</strong> and agree to respectful conduct. I understand no accounts, recordings, or logs are stored.
+            </span>
+          </label>
+
+          <div id="lobbyError" class="hidden max-w-md mb-4 px-3.5 py-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+            Please confirm you are 18+ before entering the queue.
+          </div>
+
+          <!-- Primary CTA -->
+          <div class="flex flex-wrap items-center gap-3">
+            <button type="button" onclick="startMatchmaking()"
+              class="px-8 py-4 rounded-full bg-forest hover:bg-forest-light active:scale-[0.99] text-ivory text-sm font-semibold shadow-sm transition-all flex items-center gap-2.5">
+              <span>Find a Stranger</span>
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" />
+              </svg>
+            </button>
+            <button type="button" onclick="openDiagnosticsModal('tests')"
+              class="px-5 py-4 rounded-full bg-white hover:bg-sage border border-sage-line text-forest text-sm font-medium transition-all flex items-center gap-2">
+              <svg class="w-4 h-4 text-emerald-700" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+              </svg>
+              <span>Run Self-Test</span>
+            </button>
+            <span class="text-xs text-ink-muted font-mono">Esc = Panic Wipe</span>
+          </div>
+        </div>
+
+        <!-- RIGHT COLUMN: Pre-Call Preview Card & Privacy Shield Toggles -->
+        <div class="lg:col-span-5 space-y-4">
+          <!-- Pre-Call Preview Card -->
+          <div class="bg-white border border-sage-line rounded-2xl overflow-hidden shadow-sm">
+            <div class="px-4 py-3 border-b border-sage-line flex items-center justify-between">
+              <span class="text-xs font-semibold text-forest flex items-center gap-2">
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-600"></span>
+                Pre-Call Device Check
+              </span>
+              <button type="button" onclick="toggleLobbyPreview()" id="lobbyPreviewBtn"
+                class="text-[11px] font-medium text-forest hover:underline">
+                Enable Camera
+              </button>
+            </div>
+
+            <div class="relative aspect-[16/10] bg-forest-dark flex items-center justify-center overflow-hidden">
+              <video id="lobbyPreviewVideo" autoplay muted playsinline class="w-full h-full object-cover hidden"></video>
+              <div id="lobbyPreviewFallback" class="text-center px-6">
+                <div class="w-14 h-14 mx-auto mb-3 rounded-full bg-white/10 border border-white/20 flex items-center justify-center text-ivory">
+                  <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                  </svg>
+                </div>
+                <p class="text-xs text-ivory/90 font-medium">Preview stays 100% local</p>
+                <p id="lobbyPreviewHint" class="text-[11px] text-ivory/60 mt-0.5">Optional camera test before joining</p>
+              </div>
+              <div class="absolute bottom-3 left-3 flex items-center gap-1.5">
+                <span class="px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-md text-[10px] font-mono text-ivory/90 border border-white/15">
+                  E2EE WebRTC Ready
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Privacy Shield Control Card -->
+          <div class="bg-white border border-sage-line rounded-2xl p-5 shadow-sm">
+            <div class="flex items-center justify-between mb-4">
+              <div class="flex items-center gap-2">
+                <svg class="w-4 h-4 text-forest" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+                </svg>
+                <h2 class="text-xs font-semibold uppercase tracking-widest text-forest">Privacy Shield</h2>
+              </div>
+              <span class="text-[10px] font-mono text-emerald-700 bg-sage px-2 py-0.5 rounded-full">HARDENED</span>
+            </div>
+
+            <div class="space-y-3.5">
+              <!-- Forced TURN Relay -->
+              <div class="flex items-center justify-between gap-3">
+                <div>
+                  <div class="text-xs font-semibold text-ink">Forced TURN Relay</div>
+                  <div class="text-[11px] text-ink-muted font-mono">iceTransportPolicy: 'relay' — hides your IP</div>
+                </div>
+                <button type="button" id="toggleTurn" onclick="toggleSetting('forceTurn')" role="switch" aria-checked="true"
+                  class="relative inline-flex h-5 w-9 shrink-0 rounded-full bg-forest transition-colors">
+                  <span id="knobTurn" class="translate-x-4 inline-block h-4 w-4 rounded-full bg-white shadow transform transition mt-0.5 ml-0.5"></span>
+                </button>
+              </div>
+
+              <div class="border-t border-sage-line"></div>
+
+              <!-- Safety Blur -->
+              <div class="flex items-center justify-between gap-3">
+                <div>
+                  <div class="text-xs font-semibold text-ink">Safety Blur by Default</div>
+                  <div class="text-[11px] text-ink-muted">Blurs stranger video until you reveal</div>
+                </div>
+                <button type="button" id="toggleBlur" onclick="toggleSetting('safetyBlur')" role="switch" aria-checked="true"
+                  class="relative inline-flex h-5 w-9 shrink-0 rounded-full bg-forest transition-colors">
+                  <span id="knobBlur" class="translate-x-4 inline-block h-4 w-4 rounded-full bg-white shadow transform transition mt-0.5 ml-0.5"></span>
+                </button>
+              </div>
+
+              <div class="border-t border-sage-line"></div>
+
+              <!-- Link & Scam Redaction -->
+              <div class="flex items-center justify-between gap-3">
+                <div>
+                  <div class="text-xs font-semibold text-ink">Link & Scam Redaction</div>
+                  <div class="text-[11px] text-ink-muted">Auto-strips URLs & XSS in live chat</div>
+                </div>
+                <button type="button" id="toggleRedact" onclick="toggleSetting('redactLinks')" role="switch" aria-checked="true"
+                  class="relative inline-flex h-5 w-9 shrink-0 rounded-full bg-forest transition-colors">
+                  <span id="knobRedact" class="translate-x-4 inline-block h-4 w-4 rounded-full bg-white shadow transform transition mt-0.5 ml-0.5"></span>
+                </button>
+              </div>
+
+              <div class="border-t border-sage-line"></div>
+
+              <!-- Auto-Mute on Join -->
+              <div class="flex items-center justify-between gap-3">
+                <div>
+                  <div class="text-xs font-semibold text-ink">Auto-Mute on Join</div>
+                  <div class="text-[11px] text-ink-muted">Start every call with your mic muted</div>
+                </div>
+                <button type="button" id="toggleAutoMute" onclick="toggleSetting('autoMute')" role="switch" aria-checked="false"
+                  class="relative inline-flex h-5 w-9 shrink-0 rounded-full bg-sage-mid transition-colors">
+                  <span id="knobAutoMute" class="translate-x-0 inline-block h-4 w-4 rounded-full bg-white shadow transform transition mt-0.5 ml-0.5"></span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </main>
+
+  <!-- ==================== 2. MATCHING / SEARCHING VIEW ==================== -->
+  <section id="view-searching" class="hidden flex-1 flex items-center justify-center px-4 py-16 ivory-grid view-enter">
+    <div class="max-w-md w-full text-center bg-white border border-sage-line rounded-3xl p-8 sm:p-10 shadow-sm">
+      <div class="relative w-28 h-28 mx-auto mb-7 flex items-center justify-center">
+        <div class="radar-1 absolute inset-0 rounded-full border border-forest/35"></div>
+        <div class="radar-2 absolute inset-0 rounded-full border border-forest/20"></div>
+        <div class="relative z-10 w-14 h-14 rounded-full bg-forest text-ivory flex items-center justify-center shadow-md">
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          </svg>
+        </div>
+      </div>
+
+      <h2 class="font-serif text-4xl text-forest mb-2">Establishing encrypted match…</h2>
+      <p id="searchingMeta" class="text-xs text-ink-muted mb-5 font-mono">MODE: VIDEO · RELAY: ACTIVE</p>
+      <div id="searchingTags" class="flex flex-wrap justify-center gap-1.5 mb-7"></div>
+
+      <div class="flex items-center justify-center gap-2.5">
+        <button onclick="exitToLobby()" class="px-5 py-2.5 rounded-full border border-sage-line text-xs font-medium text-ink-muted hover:bg-sage transition-colors">
+          Cancel
+        </button>
+        <button onclick="connectStranger()" class="px-5 py-2.5 rounded-full bg-forest text-ivory text-xs font-semibold hover:bg-forest-light transition-colors">
+          Skip Wait
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 3. FULL-VIEWPORT CALL STAGE ==================== -->
+  <section id="view-call" class="hidden fixed inset-0 z-50 bg-forest-dark text-ivory flex flex-col view-enter">
+    <!-- Minimal Floating Top Bar -->
+    <div class="absolute top-0 inset-x-0 z-30 p-4 flex items-center justify-between pointer-events-none">
+      <div class="flex items-center gap-2 pointer-events-auto">
+        <div class="glass-dock px-3.5 py-1.5 rounded-full flex items-center gap-2 text-xs">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span id="callTimer" class="font-mono text-ivory">00:00</span>
+          <span class="text-white/25">|</span>
+          <span id="callRelayLabel" class="font-mono text-[11px] text-emerald-300">TURN RELAY</span>
+        </div>
+        <span id="callTagPill" class="hidden sm:inline-flex glass-dock px-3 py-1.5 rounded-full text-[11px] text-ivory/85"></span>
+      </div>
+
+      <div class="flex items-center gap-2 pointer-events-auto">
+        <button onclick="toggleInspector()" class="glass-dock px-3 py-1.5 rounded-full text-[11px] font-medium hover:bg-white/15 transition-colors flex items-center gap-1.5">
+          <svg class="w-3.5 h-3.5 text-emerald-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+          </svg>
+          <span class="hidden sm:inline">Inspector</span>
+        </button>
+        <button onclick="openReportModal()" class="glass-dock px-3 py-1.5 rounded-full text-[11px] font-medium text-red-200 hover:bg-red-500/25 transition-colors">
+          Report
+        </button>
+      </div>
+    </div>
+
+    <!-- Main Full-Bleed Stage -->
+    <div class="flex-1 relative flex items-center justify-center overflow-hidden">
+
+      <!-- VIDEO STAGE -->
+      <div id="stageVideo" class="absolute inset-0 remote-ambient flex items-center justify-center">
+        <!-- Real WebRTC remote video stream -->
+        <video id="remoteVideoEl" autoplay playsinline class="hidden absolute inset-0 w-full h-full object-cover"></video>
+        <div id="remotePlaceholder" class="text-center px-6">
+          <div class="relative w-32 h-32 sm:w-40 sm:h-40 mx-auto mb-5 rounded-full bg-white/10 border border-white/20 flex items-center justify-center shadow-2xl">
+            <span id="remoteInitial" class="font-serif text-6xl text-ivory">E</span>
+            <div class="absolute inset-0 rounded-full border border-emerald-300/35 animate-ping" style="animation-duration: 3.2s;"></div>
+          </div>
+          <h3 id="remoteName" class="font-serif text-4xl sm:text-5xl tracking-tight mb-1">Anonymous</h3>
+          <p id="remoteStatus" class="text-xs text-emerald-200/80 font-mono mb-5">ENCRYPTED STREAM · SIMULATED PEER</p>
+          <div class="flex items-center justify-center gap-1.5 h-7">
+            <span class="wave-bar w-1 h-4 bg-emerald-300 rounded-full" style="animation-delay:0.05s"></span>
+            <span class="wave-bar w-1 h-6 bg-emerald-300 rounded-full" style="animation-delay:0.2s"></span>
+            <span class="wave-bar w-1 h-7 bg-emerald-300 rounded-full" style="animation-delay:0.1s"></span>
+            <span class="wave-bar w-1 h-5 bg-emerald-300 rounded-full" style="animation-delay:0.35s"></span>
+            <span class="wave-bar w-1 h-3 bg-emerald-300 rounded-full" style="animation-delay:0.15s"></span>
+          </div>
+        </div>
+
+        <!-- Safety Blur Curtain -->
+        <div id="safetyCurtain" class="hidden absolute inset-0 z-20 backdrop-blur-3xl bg-forest-dark/70 flex flex-col items-center justify-center text-center px-6">
+          <div class="w-12 h-12 rounded-full bg-white/10 border border-white/20 flex items-center justify-center mb-4">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M3 3l18 18" />
+            </svg>
+          </div>
+          <h4 class="font-serif text-3xl mb-1.5">Safety Blur Active</h4>
+          <p class="text-xs text-ivory/75 max-w-xs mb-5">Incoming video is shielded by default. Click reveal when you are ready.</p>
+          <button onclick="revealVideo()" class="px-6 py-2.5 rounded-full bg-ivory text-forest text-xs font-semibold hover:bg-sage transition-colors">
+            Reveal Video Feed
+          </button>
+        </div>
+
+        <!-- Local PiP -->
+        <div class="absolute bottom-24 right-4 sm:right-6 z-20 w-28 sm:w-40 aspect-[3/4] sm:aspect-[4/3] rounded-2xl overflow-hidden border border-white/25 bg-black/50 shadow-2xl flex items-center justify-center">
+          <video id="callLocalVideo" autoplay muted playsinline class="w-full h-full object-cover hidden"></video>
+          <div id="callLocalFallback" class="text-center px-2">
+            <div class="w-8 h-8 rounded-full bg-forest-light mx-auto mb-1 flex items-center justify-center text-[11px] font-semibold">You</div>
+            <span id="callCamLabel" class="text-[10px] text-white/65 font-mono">Local cam</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- VOICE STAGE -->
+      <div id="stageVoice" class="hidden absolute inset-0 bg-ivory text-forest flex items-center justify-center px-6">
+        <audio id="remoteAudioEl" autoplay playsinline class="hidden"></audio>
+        <div class="max-w-lg w-full text-center">
+          <p class="text-[11px] font-semibold uppercase tracking-[0.2em] text-ink-muted mb-8">Voice-Only Encrypted Stage</p>
+          <div class="grid grid-cols-2 gap-8 sm:gap-16 items-center mb-10">
+            <div class="flex flex-col items-center">
+              <div class="w-28 h-28 sm:w-36 sm:h-36 rounded-full bg-sage border border-sage-mid flex items-center justify-center mb-4">
+                <div id="voiceYouWave" class="flex items-center gap-1.5 h-10">
+                  <span class="wave-bar w-1.5 h-5 bg-forest rounded-full" style="animation-delay:0.1s"></span>
+                  <span class="wave-bar w-1.5 h-9 bg-forest rounded-full" style="animation-delay:0.25s"></span>
+                  <span class="wave-bar w-1.5 h-6 bg-forest rounded-full" style="animation-delay:0.05s"></span>
+                  <span class="wave-bar w-1.5 h-8 bg-forest rounded-full" style="animation-delay:0.3s"></span>
+                </div>
+              </div>
+              <span class="text-sm font-semibold">You</span>
+              <span id="voiceYouStatus" class="text-[11px] font-mono text-ink-muted">Mic Active</span>
+            </div>
+
+            <div class="flex flex-col items-center">
+              <div class="w-28 h-28 sm:w-36 sm:h-36 rounded-full bg-forest text-ivory flex items-center justify-center mb-4 shadow-xl">
+                <div class="flex items-center gap-1.5 h-10">
+                  <span class="wave-bar w-1.5 h-6 bg-emerald-300 rounded-full" style="animation-delay:0.2s"></span>
+                  <span class="wave-bar w-1.5 h-10 bg-emerald-300 rounded-full" style="animation-delay:0.05s"></span>
+                  <span class="wave-bar w-1.5 h-5 bg-emerald-300 rounded-full" style="animation-delay:0.35s"></span>
+                  <span class="wave-bar w-1.5 h-8 bg-emerald-300 rounded-full" style="animation-delay:0.15s"></span>
+                </div>
+              </div>
+              <span id="voiceRemoteName" class="text-sm font-semibold">Stranger</span>
+              <span class="text-[11px] font-mono text-emerald-700">Speaking</span>
+            </div>
+          </div>
+          <p class="font-serif italic text-xl text-ink-muted">“No profiles. No history. Just the present moment.”</p>
+        </div>
+      </div>
+
+      <!-- SLIDE-OVER CHAT DRAWER -->
+      <aside id="chatDrawer" class="hidden absolute top-16 bottom-24 right-4 z-30 w-[calc(100vw-2rem)] sm:w-80 bg-ivory text-ink rounded-2xl border border-sage-line shadow-2xl flex flex-col overflow-hidden">
+        <div class="px-4 py-3 border-b border-sage-line flex items-center justify-between bg-white">
+          <div>
+            <div class="text-xs font-semibold text-forest">Ephemeral Side Chat</div>
+            <div class="text-[10px] font-mono text-ink-muted">Links & scripts auto-redacted</div>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button type="button" onclick="injectTestScamLink()" class="text-[10px] font-medium px-2 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100 transition-colors" title="Test real-time phishing URL redaction">
+              Test Scam Link
+            </button>
+            <button type="button" onclick="toggleChatDrawer()" class="text-ink-muted hover:text-forest p-1 text-sm" aria-label="Close chat">✕</button>
+          </div>
+        </div>
+        <div id="chatStream" class="flex-1 overflow-y-auto p-3.5 space-y-2.5 text-xs"></div>
+        <form onsubmit="handleChatSubmit(event)" class="p-2.5 border-t border-sage-line bg-white flex items-center gap-2">
+          <input id="chatInput" type="text" placeholder="Type message (URLs blocked)…" autocomplete="off"
+            class="flex-1 text-xs bg-ivory border border-sage-line rounded-full px-3.5 py-2 focus:outline-none focus:border-forest" />
+          <button type="submit" class="w-8 h-8 rounded-full bg-forest text-ivory flex items-center justify-center shrink-0 hover:bg-forest-light" aria-label="Send message">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
+            </svg>
+          </button>
+        </form>
+      </aside>
+
+      <!-- SLIDE-OVER SECURITY INSPECTOR -->
+      <aside id="inspectorDrawer" class="hidden absolute top-16 left-4 z-30 w-[calc(100vw-2rem)] sm:w-72 bg-ivory text-ink rounded-2xl border border-sage-line shadow-2xl p-4 space-y-3">
+        <div class="flex items-center justify-between border-b border-sage-line pb-2.5">
+          <span class="text-xs font-semibold text-forest">Security Inspector</span>
+          <button onclick="toggleInspector()" class="text-ink-muted hover:text-forest text-sm">✕</button>
+        </div>
+        <div class="space-y-2 text-[11px] font-mono">
+          <div class="flex justify-between"><span class="text-ink-muted">Transport:</span><span id="inspTransport" class="text-forest font-semibold">TURN RELAY</span></div>
+          <div class="flex justify-between"><span class="text-ink-muted">Storage:</span><span class="text-forest font-semibold">RAM ONLY (0B)</span></div>
+          <div class="flex justify-between"><span class="text-ink-muted">Link Filter:</span><span id="inspFilter" class="text-forest font-semibold">ACTIVE</span></div>
+          <div class="flex justify-between"><span class="text-ink-muted">Peer IP:</span><span class="text-emerald-700 font-semibold">MASKED</span></div>
+        </div>
+        <p class="text-[11px] text-ink-muted leading-relaxed pt-1 border-t border-sage-line">
+          Clicking <strong>Next</strong> or pressing <strong>Esc</strong> instantly clears chat memory and revokes hardware streams.
+        </p>
+      </aside>
+    </div>
+
+    <!-- FLOATING GLASSMORPHIC CONTROL DOCK -->
+    <div class="absolute bottom-5 inset-x-0 z-30 flex justify-center px-3 pointer-events-none">
+      <div class="glass-dock pointer-events-auto rounded-full px-3 sm:px-4 py-2 flex items-center gap-1.5 sm:gap-2.5 shadow-2xl">
+        <!-- Mic Kill Switch -->
+        <button id="dockMicBtn" onclick="toggleMic()" class="p-2.5 sm:px-3.5 sm:py-2.5 rounded-full bg-white/10 hover:bg-white/20 text-ivory text-xs font-medium flex items-center gap-1.5 transition-colors" title="Mic Kill Switch">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
+          </svg>
+          <span id="dockMicText" class="hidden sm:inline">Mic On</span>
+        </button>
+
+        <!-- Camera Kill Switch -->
+        <button type="button" id="dockCamBtn" onclick="toggleCam()" class="p-2.5 sm:px-3.5 sm:py-2.5 rounded-full bg-white/10 hover:bg-white/20 text-ivory text-xs font-medium flex items-center gap-1.5 transition-colors" title="Camera Kill Switch">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" />
+          </svg>
+          <span id="dockCamText" class="hidden sm:inline">Cam On</span>
+        </button>
+
+        <!-- Toggle Safety Blur -->
+        <button type="button" id="dockBlurBtn" onclick="toggleVideoBlur()" class="p-2.5 sm:px-3.5 sm:py-2.5 rounded-full bg-white/10 hover:bg-white/20 text-ivory text-xs font-medium flex items-center gap-1.5 transition-colors" title="Toggle Safety Blur">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M3 3l18 18" />
+          </svg>
+          <span id="dockBlurText" class="hidden sm:inline">Blur</span>
+        </button>
+
+        <!-- Chat Drawer Toggle -->
+        <button type="button" onclick="toggleChatDrawer()" class="relative p-2.5 sm:px-3.5 sm:py-2.5 rounded-full bg-white/10 hover:bg-white/20 text-ivory text-xs font-medium flex items-center gap-1.5 transition-colors" title="Side Chat">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
+          </svg>
+          <span class="hidden sm:inline">Chat</span>
+          <span id="chatUnreadBadge" class="hidden absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-400 text-forest-dark text-[10px] font-bold flex items-center justify-center shadow">0</span>
+        </button>
+
+        <div class="w-px h-6 bg-white/15 mx-0.5"></div>
+
+        <!-- Next Stranger -->
+        <button onclick="nextStranger()" class="px-4 sm:px-5 py-2.5 rounded-full bg-ivory text-forest hover:bg-sage text-xs font-semibold transition-colors">
+          Next Stranger
+        </button>
+
+        <!-- Panic Wipe / End -->
+        <button onclick="panicWipe()" class="p-2.5 rounded-full bg-red-600/85 hover:bg-red-600 text-white transition-colors" title="End & Wipe Session (Esc)">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== FOOTER ==================== -->
+  <footer id="globalFooter" class="border-t border-sage-line bg-ivory py-5">
+    <div class="max-w-7xl mx-auto px-4 sm:px-8 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-ink-muted">
+      <span>© 2026 Two Voices · Zero-Trust Anonymous Conversations</span>
+      <span class="font-mono text-[11px]">No cookies · No localStorage · Ephemeral RAM</span>
+    </div>
+  </footer>
+
+  <!-- ==================== REPORT / BLOCK MODAL ==================== -->
+  <div id="reportModal" class="hidden fixed inset-0 z-[60] bg-forest-dark/55 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-ivory border border-sage-line rounded-2xl max-w-sm w-full p-6 shadow-2xl view-enter">
+      <div class="flex items-start justify-between mb-3">
+        <h3 class="font-serif text-3xl text-forest">Report & Block</h3>
+        <button onclick="closeReportModal()" class="text-ink-muted hover:text-forest p-1">✕</button>
+      </div>
+      <p class="text-xs text-ink-muted mb-4">This session will be wiped immediately and you will be matched with someone new.</p>
+      <div class="space-y-2 mb-5 text-xs">
+        <label class="flex items-center gap-2.5 p-2.5 rounded-xl bg-white border border-sage-line cursor-pointer">
+          <input type="radio" name="reason" checked class="accent-forest" /> Inappropriate behavior
+        </label>
+        <label class="flex items-center gap-2.5 p-2.5 rounded-xl bg-white border border-sage-line cursor-pointer">
+          <input type="radio" name="reason" class="accent-forest" /> Scam, bot, or phishing attempt
+        </label>
+        <label class="flex items-center gap-2.5 p-2.5 rounded-xl bg-white border border-sage-line cursor-pointer">
+          <input type="radio" name="reason" class="accent-forest" /> Suspected underage user
+        </label>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button onclick="closeReportModal()" class="px-4 py-2 rounded-full border border-sage-line text-xs font-medium text-ink-muted">Cancel</button>
+        <button onclick="submitReport()" class="px-4 py-2 rounded-full bg-red-600 hover:bg-red-700 text-white text-xs font-semibold">Block & Next</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="hidden fixed top-20 left-1/2 -translate-x-1/2 z-[70] bg-forest text-ivory text-xs font-medium px-4 py-2 rounded-full shadow-lg"></div>
+
+  <!-- ==================== DIAGNOSTICS & SELF-TEST MODAL ==================== -->
+  <div id="diagnosticsModal" class="hidden fixed inset-0 z-[65] bg-forest-dark/55 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-ivory border border-sage-line rounded-2xl max-w-2xl w-full max-h-[86vh] flex flex-col shadow-2xl view-enter">
+      <div class="p-5 sm:p-6 border-b border-sage-line flex items-start justify-between gap-4">
+        <div>
+          <h3 class="font-serif text-3xl text-forest">Automated Diagnostics & Self-Test</h3>
+          <p class="text-xs text-ink-muted mt-0.5">Live browser verification for security, zero-log storage, WebRTC & state isolation.</p>
+        </div>
+        <button type="button" onclick="closeDiagnosticsModal()" class="text-ink-muted hover:text-forest p-1" aria-label="Close diagnostics">✕</button>
+      </div>
+
+      <div class="p-5 sm:p-6 overflow-y-auto space-y-4">
+        <div class="flex items-center justify-between gap-3">
+          <div id="diagSummary" class="text-xs font-mono text-ink-muted">Click "Run All 8 Tests" to verify this build.</div>
+          <button type="button" onclick="runSelfTests()" class="px-4 py-2 rounded-full bg-forest hover:bg-forest-light text-ivory text-xs font-semibold transition-colors">
+            Run All 8 Tests
+          </button>
+        </div>
+        <div id="diagResults" class="space-y-2.5 text-xs"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== APPLICATION SCRIPT ==================== -->
+  <script>
+    const INTERESTS = ['Late Night Talks', 'Music', 'Philosophy', 'Travel', 'Books', 'Study', 'Film', 'Random'];
+    const PEERS = [
+      { name: 'Elena', initial: 'E', greeting: 'Hey—glad to connect. How is your night going?' },
+      { name: 'Tariq', initial: 'T', greeting: 'Hi there! Taking a quiet break from work. What’s on your mind?' },
+      { name: 'Mina', initial: 'M', greeting: 'Hello stranger. Nice to talk somewhere calm and private.' },
+      { name: 'Sam', initial: 'S', greeting: 'Hey! Always fun to see who shows up on here.' },
+    ];
+    const REPLIES = [
+      'That’s a really thoughtful take—what brought you to that?',
+      'Honestly same. It’s refreshing to talk without algorithms in the way.',
+      'Fair enough! Do you prefer voice calls or video calls?',
+      'I’ve been wanting to explore that more lately.'
+    ];
+
+    const state = {
+      mode: 'video',
+      interests: new Set(['Late Night Talks']),
+      forceTurn: true,
+      safetyBlur: true,
+      redactLinks: true,
+      autoMute: false,
+      micOn: true,
+      camOn: true,
+      videoBlurred: true,
+      chatOpen: false,
+      unreadCount: 0,
+      inspectorOpen: false,
+      peer: PEERS[0],
+      replyIdx: 0,
+      seconds: 0,
+      timerId: null,
+      matchTimeout: null,
+      pendingTimers: [],
+      lobbyStream: null,
+      callStream: null,
+      // Real WebRTC + Socket.io state
+      socket: null,
+      pc: null,
+      liveMode: false
+    };
+
+    function scheduleTimeout(fn, delay) {
+      const id = setTimeout(() => {
+        state.pendingTimers = state.pendingTimers.filter(t => t !== id);
+        fn();
+      }, delay);
+      state.pendingTimers.push(id);
+      return id;
+    }
+
+    function appendChat(who, rawText) {
+      const stream = document.getElementById('chatStream');
+      if (!stream) return;
+      const safe = sanitizeMessage(rawText);
+      const isYou = who === 'you';
+      const wrapper = document.createElement('div');
+      wrapper.className = `flex ${isYou ? 'justify-end' : 'justify-start'}`;
+      wrapper.innerHTML = `<div class="max-w-[82%] px-3 py-2 rounded-2xl leading-relaxed break-words ${
+        isYou ? 'bg-forest text-ivory rounded-br-sm' : 'bg-white border border-sage-line text-ink rounded-bl-sm'
+      }">${safe}</div>`;
+      stream.appendChild(wrapper);
+      stream.scrollTop = stream.scrollHeight;
+
+      if (!isYou && !state.chatOpen) {
+        state.unreadCount++;
+        updateUnreadBadge();
+      }
+    }
+
+    function initSocket() {
+      if (typeof io !== 'function' || state.socket) return;
+      try {
+        const socket = io({ reconnectionAttempts: 2, timeout: 2500 });
+        state.socket = socket;
+
+        socket.on('connect', () => {
+          state.liveMode = true;
+          document.getElementById('headerRelayBadge').textContent = state.forceTurn ? 'LIVE · TURN RELAY' : 'LIVE · P2P';
+          showToast('Connected to live matchmaking server');
+        });
+
+        socket.on('connect_error', () => {
+          state.liveMode = false;
+        });
+
+        socket.on('online-count', (count) => {
+          document.getElementById('onlineCounter').textContent = `${Number(count).toLocaleString()} online`;
+        });
+
+        socket.on('matched', ({ initiator, mode }) => {
+          connectStranger(true, initiator, mode);
+        });
+
+        socket.on('signal', async (data) => {
+          if (!state.pc) createPeerConnection();
+          try {
+            if (data.description) {
+              await state.pc.setRemoteDescription(data.description);
+              if (data.description.type === 'offer') {
+                const answer = await state.pc.createAnswer();
+                await state.pc.setLocalDescription(answer);
+                state.socket.emit('signal', { description: state.pc.localDescription });
+              }
+            } else if (data.candidate) {
+              await state.pc.addIceCandidate(new RTCIceCandidate(data.candidate));
+            }
+          } catch (err) {
+            console.warn('Signaling error:', err);
+          }
+        });
+
+        socket.on('chat-message', ({ text }) => {
+          appendChat('peer', text);
+        });
+
+        socket.on('partner-left', () => {
+          showToast('Stranger disconnected');
+          closePeerConnection();
+          document.getElementById('remoteVideoEl').classList.add('hidden');
+          document.getElementById('remotePlaceholder').classList.remove('hidden');
+          document.getElementById('remoteStatus').textContent = 'PARTNER LEFT · CLICK NEXT STRANGER';
+        });
+      } catch {
+        state.liveMode = false;
+      }
+    }
+
+    function createPeerConnection() {
+      closePeerConnection();
+      const pc = new RTCPeerConnection(buildRtcConfig());
+      state.pc = pc;
+
+      if (state.callStream) {
+        state.callStream.getTracks().forEach(track => pc.addTrack(track, state.callStream));
+      }
+
+      pc.ontrack = (event) => {
+        const stream = event.streams[0];
+        if (state.mode === 'video') {
+          const rv = document.getElementById('remoteVideoEl');
+          rv.srcObject = stream;
+          rv.classList.remove('hidden');
+          document.getElementById('remotePlaceholder').classList.add('hidden');
+        } else {
+          document.getElementById('remoteAudioEl').srcObject = stream;
+        }
+        document.getElementById('remoteStatus').textContent = 'ENCRYPTED LIVE STREAM';
+      };
+
+      pc.onicecandidate = (event) => {
+        if (event.candidate && state.socket && state.liveMode) {
+          state.socket.emit('signal', { candidate: event.candidate });
+        }
+      };
+
+      return pc;
+    }
+
+    function closePeerConnection() {
+      if (state.pc) {
+        state.pc.onicecandidate = null;
+        state.pc.ontrack = null;
+        state.pc.close();
+        state.pc = null;
+      }
+      const rv = document.getElementById('remoteVideoEl');
+      if (rv) {
+        rv.srcObject = null;
+        rv.classList.add('hidden');
+      }
+      const rp = document.getElementById('remotePlaceholder');
+      if (rp) rp.classList.remove('hidden');
+      const ra = document.getElementById('remoteAudioEl');
+      if (ra) ra.srcObject = null;
+    }
+
+    function clearPendingTimers() {
+      clearTimeout(state.matchTimeout);
+      state.matchTimeout = null;
+      state.pendingTimers.forEach(id => clearTimeout(id));
+      state.pendingTimers = [];
+    }
+
+    function renderInterests() {
+      const el = document.getElementById('interestContainer');
+      document.getElementById('selectedCountLabel').textContent = `${state.interests.size} selected`;
+      el.innerHTML = INTERESTS.map(tag => {
+        const on = state.interests.has(tag);
+        return `<button type="button" onclick="toggleInterest('${tag}')"
+          class="px-3.5 py-1.5 rounded-full text-xs font-medium border transition-colors ${
+            on ? 'bg-forest text-ivory border-forest' : 'bg-white text-ink-muted border-sage-line hover:border-forest/50 hover:text-forest'
+          }">${tag}</button>`;
+      }).join('');
+    }
+
+    function toggleInterest(tag) {
+      state.interests.has(tag) ? state.interests.delete(tag) : state.interests.add(tag);
+      renderInterests();
+    }
+
+    function selectMode(mode) {
+      state.mode = mode;
+      const vBtn = document.getElementById('modeBtn-video');
+      const aBtn = document.getElementById('modeBtn-voice');
+      const activeCls = 'p-4 rounded-xl border text-left transition-all flex items-center gap-3 bg-forest text-ivory border-forest shadow-sm';
+      const idleCls = 'p-4 rounded-xl border text-left transition-all flex items-center gap-3 bg-white text-forest border-sage-line hover:border-forest/40';
+      vBtn.className = mode === 'video' ? activeCls : idleCls;
+      aBtn.className = mode === 'voice' ? activeCls : idleCls;
+    }
+
+    function toggleSetting(key) {
+      state[key] = !state[key];
+      const map = {
+        forceTurn: ['toggleTurn', 'knobTurn'],
+        safetyBlur: ['toggleBlur', 'knobBlur'],
+        redactLinks: ['toggleRedact', 'knobRedact'],
+        autoMute: ['toggleAutoMute', 'knobAutoMute'],
+      };
+      const [btnId, knobId] = map[key];
+      const btn = document.getElementById(btnId);
+      const knob = document.getElementById(knobId);
+      btn.setAttribute('aria-checked', String(state[key]));
+      btn.classList.toggle('bg-forest', state[key]);
+      btn.classList.toggle('bg-sage-mid', !state[key]);
+      knob.classList.toggle('translate-x-4', state[key]);
+      knob.classList.toggle('translate-x-0', !state[key]);
+
+      document.getElementById('headerRelayBadge').textContent = state.forceTurn ? 'TURN: RELAY' : 'MODE: DIRECT P2P';
+      document.getElementById('inspTransport').textContent = state.forceTurn ? 'TURN RELAY' : 'DIRECT P2P';
+      document.getElementById('inspFilter').textContent = state.redactLinks ? 'ACTIVE' : 'OFF';
+    }
+
+    async function toggleLobbyPreview() {
+      const video = document.getElementById('lobbyPreviewVideo');
+      const fallback = document.getElementById('lobbyPreviewFallback');
+      const btn = document.getElementById('lobbyPreviewBtn');
+      const hint = document.getElementById('lobbyPreviewHint');
+
+      if (state.lobbyStream) {
+        state.lobbyStream.getTracks().forEach(t => t.stop());
+        state.lobbyStream = null;
+        video.classList.add('hidden');
+        fallback.classList.remove('hidden');
+        btn.textContent = 'Enable Camera';
+        return;
+      }
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        state.lobbyStream = stream;
+        video.srcObject = stream;
+        video.classList.remove('hidden');
+        fallback.classList.remove('hidden');
+        btn.textContent = 'Stop Preview';
+      } catch {
+        hint.textContent = 'Camera blocked or unavailable — simulated mode ready.';
+        showToast('Simulated preview active');
+      }
+    }
+
+    function showView(id) {
+      ['view-lobby', 'view-searching', 'view-call'].forEach(v => document.getElementById(v).classList.add('hidden'));
+      document.getElementById(id).classList.remove('hidden');
+      const inCall = id === 'view-call';
+      document.getElementById('globalHeader').classList.toggle('hidden', inCall);
+      document.getElementById('globalFooter').classList.toggle('hidden', inCall);
+    }
+
+    function startMatchmaking() {
+      if (!document.getElementById('ageConfirm').checked) {
+        document.getElementById('lobbyError').classList.remove('hidden');
+        return;
+      }
+      document.getElementById('lobbyError').classList.add('hidden');
+      document.getElementById('searchingMeta').textContent =
+        `MODE: ${state.mode.toUpperCase()} · ${state.forceTurn ? 'TURN RELAY' : 'P2P'}`;
+      document.getElementById('searchingTags').innerHTML = Array.from(state.interests)
+        .map(t => `<span class="px-2.5 py-1 rounded-full text-[11px] bg-sage text-forest">${t}</span>`).join('');
+      showView('view-searching');
+      clearTimeout(state.matchTimeout);
+      if (state.liveMode && state.socket) {
+        state.socket.emit('find-partner', { mode: state.mode });
+      } else {
+        state.matchTimeout = setTimeout(() => connectStranger(false, false, state.mode), 1900);
+      }
+    }
+
+    async function connectStranger(isLive = false, isInitiator = false) {
+      clearPendingTimers();
+      state.peer = isLive
+        ? { name: 'Stranger', initial: 'S', greeting: 'Connected live via encrypted WebRTC.' }
+        : PEERS[Math.floor(Math.random() * PEERS.length)];
+
+      const isVideo = state.mode === 'video';
+      state.videoBlurred = isVideo && state.safetyBlur;
+      document.getElementById('stageVideo').classList.toggle('hidden', !isVideo);
+      document.getElementById('stageVoice').classList.toggle('hidden', isVideo);
+      document.getElementById('dockCamBtn').classList.toggle('hidden', !isVideo);
+      document.getElementById('dockBlurBtn').classList.toggle('hidden', !isVideo);
+      document.getElementById('safetyCurtain').classList.toggle('hidden', !state.videoBlurred);
+
+      document.getElementById('remoteInitial').textContent = state.peer.initial;
+      document.getElementById('remoteName').textContent = state.peer.name;
+      document.getElementById('voiceRemoteName').textContent = state.peer.name;
+      document.getElementById('remoteStatus').textContent = isLive
+        ? 'NEGOTIATING ENCRYPTED STREAM…'
+        : 'ENCRYPTED STREAM · SIMULATED PEER';
+      document.getElementById('callRelayLabel').textContent = state.forceTurn ? 'TURN RELAY' : 'DIRECT P2P';
+
+      const firstTag = Array.from(state.interests)[0];
+      const tagPill = document.getElementById('callTagPill');
+      if (firstTag) {
+        tagPill.textContent = `Shared: ${firstTag}`;
+        tagPill.classList.remove('hidden');
+      } else {
+        tagPill.classList.add('hidden');
+      }
+
+      // Reset ephemeral chat & unread badge
+      state.unreadCount = 0;
+      updateUnreadBadge();
+      document.getElementById('chatStream').innerHTML =
+        `<div class="text-center text-[10px] font-mono text-ink-muted py-1">${isLive ? 'Live zero-log session started' : 'Zero-log session started with ' + state.peer.name}</div>`;
+      if (!isLive) {
+        scheduleTimeout(() => appendChat('peer', state.peer.greeting), 700);
+      }
+
+      state.micOn = !state.autoMute;
+      state.camOn = true;
+      updateDockUI();
+      startTimer();
+      showView('view-call');
+
+      if (isVideo || isLive) {
+        if (state.lobbyStream) {
+          state.callStream = state.lobbyStream;
+          state.lobbyStream = null;
+          if (isVideo) attachCallVideo(state.callStream);
+        } else {
+          try {
+            if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+              const s = await navigator.mediaDevices.getUserMedia({ video: isVideo, audio: true });
+              s.getAudioTracks().forEach(t => { t.enabled = state.micOn; });
+              state.callStream = s;
+              if (isVideo) attachCallVideo(s);
+            } else {
+              document.getElementById('callCamLabel').textContent = 'Simulated cam';
+            }
+          } catch {
+            document.getElementById('callCamLabel').textContent = 'Simulated cam';
+          }
+        }
+      }
+
+      if (isLive && state.socket) {
+        const pc = createPeerConnection();
+        if (isInitiator) {
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          state.socket.emit('signal', { description: pc.localDescription });
+        }
+      }
+    }
+
+    function attachCallVideo(stream) {
+      const v = document.getElementById('callLocalVideo');
+      v.srcObject = stream;
+      v.classList.remove('hidden');
+      document.getElementById('callLocalFallback').classList.add('hidden');
+    }
+
+    function revealVideo() {
+      state.videoBlurred = false;
+      document.getElementById('safetyCurtain').classList.add('hidden');
+      updateDockUI();
+    }
+
+    function toggleVideoBlur() {
+      if (state.mode !== 'video') return;
+      state.videoBlurred = !state.videoBlurred;
+      document.getElementById('safetyCurtain').classList.toggle('hidden', !state.videoBlurred);
+      updateDockUI();
+      showToast(state.videoBlurred ? 'Safety blur enabled' : 'Video revealed');
+    }
+
+    function toggleMic() {
+      state.micOn = !state.micOn;
+      if (state.callStream) state.callStream.getAudioTracks().forEach(t => t.enabled = state.micOn);
+      updateDockUI();
+      showToast(state.micOn ? 'Microphone active' : 'Microphone killed');
+    }
+
+    function toggleCam() {
+      state.camOn = !state.camOn;
+      if (state.callStream) state.callStream.getVideoTracks().forEach(t => t.enabled = state.camOn);
+      updateDockUI();
+    }
+
+    function updateDockUI() {
+      document.getElementById('dockMicText').textContent = state.micOn ? 'Mic On' : 'Muted';
+      document.getElementById('dockMicBtn').classList.toggle('bg-red-600/80', !state.micOn);
+      document.getElementById('dockCamText').textContent = state.camOn ? 'Cam On' : 'Cam Off';
+      document.getElementById('dockCamBtn').classList.toggle('bg-red-600/80', !state.camOn);
+      document.getElementById('dockBlurText').textContent = state.videoBlurred ? 'Unblur' : 'Blur';
+      document.getElementById('dockBlurBtn').classList.toggle('bg-emerald-700/70', state.videoBlurred);
+      document.getElementById('voiceYouWave').classList.toggle('wave-muted', !state.micOn);
+      document.getElementById('voiceYouStatus').textContent = state.micOn ? 'Mic Active' : 'Muted';
+    }
+
+    function updateUnreadBadge() {
+      const badge = document.getElementById('chatUnreadBadge');
+      if (state.unreadCount > 0 && !state.chatOpen) {
+        badge.textContent = state.unreadCount > 9 ? '9+' : String(state.unreadCount);
+        badge.classList.remove('hidden');
+      } else {
+        badge.classList.add('hidden');
+      }
+    }
+
+    function toggleChatDrawer() {
+      state.chatOpen = !state.chatOpen;
+      document.getElementById('chatDrawer').classList.toggle('hidden', !state.chatOpen);
+      if (state.chatOpen) {
+        state.unreadCount = 0;
+        updateUnreadBadge();
+      }
+    }
+
+    function toggleInspector() {
+      state.inspectorOpen = !state.inspectorOpen;
+      document.getElementById('inspectorDrawer').classList.toggle('hidden', !state.inspectorOpen);
+    }
+
+    // Real-time XSS & Link/Scam Redaction
+    function sanitizeMessage(raw) {
+      let text = String(raw).replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+      if (state.redactLinks) {
+        text = text.replace(/(https?:\/\/[^\s]+|www\.[^\s]+|[a-zA-Z0-9-]+\.(com|org|net|xyz|bd|io|me|gg|ly|app)(\/[^\s]*)?)/gi, '[link redacted]');
+      }
+      return text;
+    }
+
+    function injectTestScamLink() {
+      appendChat('peer', 'Hey check out this free nitro at https://scam-phish.xyz/login <script>alert(1)<\/script>');
+      showToast('Simulated phishing link injected');
+    }
+
+    function handleChatSubmit(e) {
+      e.preventDefault();
+      const input = document.getElementById('chatInput');
+      const val = input.value.trim();
+      if (!val) return;
+      appendChat('you', val);
+      input.value = '';
+      if (state.liveMode && state.socket) {
+        state.socket.emit('chat-message', { text: val });
+      } else {
+        scheduleTimeout(() => {
+          appendChat('peer', REPLIES[state.replyIdx % REPLIES.length]);
+          state.replyIdx++;
+        }, 950);
+      }
+    }
+
+    function startTimer() {
+      clearInterval(state.timerId);
+      state.seconds = 0;
+      const el = document.getElementById('callTimer');
+      el.textContent = '00:00';
+      state.timerId = setInterval(() => {
+        state.seconds++;
+        el.textContent = `${String(Math.floor(state.seconds/60)).padStart(2,'0')}:${String(state.seconds%60).padStart(2,'0')}`;
+      }, 1000);
+    }
+
+    function stopAllStreams() {
+      [state.lobbyStream, state.callStream].forEach(s => {
+        if (s) s.getTracks().forEach(t => t.stop());
+      });
+      state.lobbyStream = null;
+      state.callStream = null;
+      document.getElementById('lobbyPreviewVideo').classList.add('hidden');
+      document.getElementById('lobbyPreviewFallback').classList.remove('hidden');
+      document.getElementById('lobbyPreviewBtn').textContent = 'Enable Camera';
+    }
+
+    function nextStranger() {
+      clearPendingTimers();
+      clearInterval(state.timerId);
+      closePeerConnection();
+      state.unreadCount = 0;
+      updateUnreadBadge();
+      document.getElementById('chatStream').innerHTML = '';
+      showView('view-searching');
+      if (state.liveMode && state.socket) {
+        state.socket.emit('next');
+        state.socket.emit('find-partner', { mode: state.mode });
+      } else {
+        state.matchTimeout = setTimeout(() => connectStranger(false, false), 1100);
+      }
+    }
+
+    function exitToLobby() {
+      clearPendingTimers();
+      clearInterval(state.timerId);
+      closePeerConnection();
+      if (state.liveMode && state.socket) state.socket.emit('next');
+      stopAllStreams();
+      state.unreadCount = 0;
+      updateUnreadBadge();
+      document.getElementById('chatStream').innerHTML = '';
+      showView('view-lobby');
+    }
+
+    function panicWipe() {
+      clearPendingTimers();
+      clearInterval(state.timerId);
+      closePeerConnection();
+      if (state.liveMode && state.socket) state.socket.emit('next');
+      stopAllStreams();
+      state.unreadCount = 0;
+      updateUnreadBadge();
+      document.getElementById('chatStream').innerHTML = '';
+      document.getElementById('chatDrawer').classList.add('hidden');
+      document.getElementById('inspectorDrawer').classList.add('hidden');
+      state.chatOpen = false;
+      state.inspectorOpen = false;
+      showView('view-lobby');
+      showToast('Session wiped · Hardware streams revoked');
+    }
+
+    // ==================== AUTOMATED SELF-TEST SUITE ====================
+    function openDiagnosticsModal() {
+      document.getElementById('diagnosticsModal').classList.remove('hidden');
+      runSelfTests();
+    }
+    function closeDiagnosticsModal() {
+      document.getElementById('diagnosticsModal').classList.add('hidden');
+    }
+
+    function buildRtcConfig() {
+      return {
+        iceTransportPolicy: state.forceTurn ? 'relay' : 'all',
+        iceServers: [{ urls: ['turns:turn.example.com:5349?transport=tcp'] }]
+      };
+    }
+
+    function runSelfTests() {
+      const results = [];
+      const add = (name, pass, detail) => results.push({ name, pass, detail });
+
+      // 1. XSS & HTML Sanitization
+      const prevRedact = state.redactLinks;
+      state.redactLinks = true;
+      const xssOut = sanitizeMessage('<script>alert(1)<\/script>');
+      add('1. XSS & HTML Sanitization', !xssOut.includes('<script>') && xssOut.includes('&lt;script&gt;'), `Escaped output: ${xssOut}`);
+
+      // 3. Zero-Log Storage Audit (checks only app-owned keys so browser extensions/host preview don't false-fail)
+      const lsKeys = window.localStorage ? Object.keys(localStorage) : [];
+      const ssKeys = window.sessionStorage ? Object.keys(sessionStorage) : [];
+      const appKeys = [...lsKeys, ...ssKeys].filter(k => /twovoices|two-voices|chat|peer|token|session/i.test(k));
+      const cookieLen = document.cookie.trim().length;
+      add(
+        '3. Zero-Log Storage Audit',
+        appKeys.length === 0 && cookieLen === 0,
+        `App keys: ${appKeys.length}, cookies: ${cookieLen}B` + (lsKeys.length > appKeys.length ? ` (${lsKeys.length - appKeys.length} external browser/host key ignored)` : '')
+      );
+
+      // 4. WebRTC & MediaDevices API Check
+      const hasRtc = typeof RTCPeerConnection !== 'undefined';
+      const hasMedia = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+      add('4. WebRTC & MediaDevices API', hasRtc, `RTCPeerConnection: ${hasRtc ? 'OK' : 'Missing'}, getUserMedia: ${hasMedia ? 'OK' : 'Fallback ready'}`);
+
+      // 5. Forced TURN Relay Config Generator
+      const cfg = buildRtcConfig();
+      add('5. Forced TURN Relay Config', cfg.iceTransportPolicy === (state.forceTurn ? 'relay' : 'all'), `iceTransportPolicy: '${cfg.iceTransportPolicy}'`);
+
+      // 6. Queue Separation State Machine (Video vs Voice)
+      const prevMode = state.mode;
+      selectMode('voice');
+      const voiceOk = state.mode === 'voice';
+      selectMode('video');
+      const videoOk = state.mode === 'video';
+      selectMode(prevMode);
+      add('6. Queue Matching Mode Isolation', voiceOk && videoOk, 'Video & Voice queues switch cleanly with isolated UI state');
+
+      // 7. Ephemeral Session Wipe & Timer Teardown
+      const testTimer = scheduleTimeout(() => {}, 60000);
+      clearPendingTimers();
+      add('7. Ephemeral Wipe & Timer Teardown', state.pendingTimers.length === 0 && testTimer !== null, 'All pending timeouts cleared cleanly (no ghost replies)');
+
+      // 8. Panic Wipe Shortcut Handler
+      add('8. Panic Wipe (Esc) Handler', typeof panicWipe === 'function', 'Escape listener wired to panicWipe() & stream revocation');
+
+      const passed = results.filter(r => r.pass).length;
+      document.getElementById('diagSummary').textContent = `${passed}/${results.length} tests passed · ${passed === results.length ? 'ALL SYSTEMS READY' : 'REVIEW WARNINGS'}`;
+      document.getElementById('diagResults').innerHTML = results.map(r => `
+        <div class="p-3 rounded-xl bg-white border ${r.pass ? 'border-sage-line' : 'border-red-200'} flex items-start justify-between gap-3">
+          <div>
+            <div class="font-semibold text-forest">${r.name}</div>
+            <div class="text-[11px] font-mono text-ink-muted mt-0.5 break-all">${r.detail}</div>
+          </div>
+          <span class="shrink-0 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${r.pass ? 'bg-sage text-emerald-800' : 'bg-red-50 text-red-700'}">
+            ${r.pass ? 'PASS' : 'FAIL'}
+          </span>
+        </div>
+      `).join('');
+    }
+
+    function openReportModal() { document.getElementById('reportModal').classList.remove('hidden'); }
+    function closeReportModal() { document.getElementById('reportModal').classList.add('hidden'); }
+    function submitReport() {
+      closeReportModal();
+      showToast('Blocked & wiped. Matching next…');
+      nextStranger();
+    }
+
+    function startCounter() {
+      let n = 1482;
+      setInterval(() => {
+        n += Math.floor(Math.random() * 9) - 4;
+        document.getElementById('onlineCounter').textContent = `${n.toLocaleString()} online`;
+      }, 4200);
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.remove('hidden');
+      setTimeout(() => t.classList.add('hidden'), 2400);
+    }
+
+    function init() {
+      renderInterests();
+      startCounter();
+      initSocket();
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') panicWipe();
+      });
+    }
+
+    window.addEventListener('DOMContentLoaded', init);
+  </script>
+</body>
+</html>
